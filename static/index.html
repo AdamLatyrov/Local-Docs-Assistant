@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Local Docs Assistant</title>
+  <style>
+    :root{
+      --bg:#f3f5f8; --panel:#ffffff; --border:#e2e6ec; --text:#1d2430; --muted:#69727f;
+      --accent:#2563eb; --accent-soft:#eef4ff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+      --radius:14px; --shadow:0 1px 2px rgba(16,24,40,.05),0 8px 24px rgba(16,24,40,.04);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+    .wrap{max-width:1280px;margin:0 auto;padding:20px 20px 28px}
+    .top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px;flex-wrap:wrap}
+    h1{font-size:22px;margin:0;letter-spacing:-.01em}
+    .subtitle{margin:2px 0 0;color:var(--muted);font-size:13.5px}
+    .badges{display:flex;gap:8px;flex-wrap:wrap}
+    .badge{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--border);border-radius:999px;padding:4px 10px;font-size:12px;color:var(--muted);white-space:nowrap}
+    .dot{width:7px;height:7px;border-radius:50%;background:#c3c9d2;display:inline-block}
+    .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)} .dot.warn{background:var(--warn)}
+    .grid{display:grid;grid-template-columns:minmax(330px,400px) minmax(0,1fr);gap:18px;align-items:start}
+    .panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0}
+    .panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 18px 12px}
+    .panel-head h2{font-size:16px;margin:0}
+    .count{font-size:12.5px;color:var(--muted);font-weight:400;margin-left:6px}
+    .docs-panel{display:flex;flex-direction:column}
+    .docs-body{padding:0 18px 18px;display:flex;flex-direction:column;gap:14px}
+    /* upload zone */
+    .dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1.5px dashed #b9c2cf;border-radius:12px;padding:18px 14px;text-align:center;cursor:pointer;color:#4b5563;background:#fafbfc;transition:.15s ease}
+    .dropzone:hover,.dropzone.drag{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+    .dropzone strong{font-size:14px;font-weight:600}
+    .dropzone span{font-size:12.5px;color:var(--muted)}
+    .dropzone input{display:none}
+    .uploads{display:flex;flex-direction:column;gap:10px}
+    .upload-card{border:1px solid var(--border);border-radius:12px;padding:12px 13px;background:#fbfcfe}
+    .upload-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+    .upload-name{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
+    .upload-stage{font-size:12.5px;color:var(--accent);font-weight:500;margin-top:2px}
+    .upload-pct{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
+    .bar{height:6px;border-radius:999px;background:#e8ecf2;overflow:hidden;margin-top:9px}
+    .bar>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#3b82f6,#2563eb);transition:width .3s ease}
+    .upload-detail{font-size:12px;color:var(--muted);margin-top:7px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .upload-meta{display:flex;justify-content:space-between;gap:10px;font-size:11.5px;color:#8a93a0;margin-top:5px;font-variant-numeric:tabular-nums}
+    .upload-card.error{border-color:#fecaca;background:#fff7f7}
+    .upload-card.error .upload-stage{color:var(--bad)}
+    .upload-card.error .upload-detail{color:#b91c1c;-webkit-line-clamp:5}
+    .upload-card.error .bar>i{background:var(--bad)}
+    .tiny-btn{border:1px solid var(--border);background:#fff;border-radius:7px;padding:3px 8px;font-size:11.5px;color:var(--muted);cursor:pointer;white-space:nowrap}
+    .tiny-btn:hover{color:var(--bad);border-color:#fca5a5}
+    /* documents list */
+    .docs-list{display:flex;flex-direction:column;gap:9px;max-height:calc(100vh - 330px);min-height:120px;overflow:auto;padding-right:2px}
+    .docs-list::-webkit-scrollbar,.messages::-webkit-scrollbar{width:8px}
+    .docs-list::-webkit-scrollbar-thumb,.messages::-webkit-scrollbar-thumb{background:#d7dce4;border-radius:999px}
+    .doc-card{display:flex;gap:11px;align-items:flex-start;border:1px solid var(--border);border-radius:12px;padding:11px 12px;background:#fff;transition:border-color .15s ease,box-shadow .15s ease}
+    .doc-card:hover{border-color:#c7d2e3;box-shadow:0 2px 10px rgba(16,24,40,.06)}
+    .doc-ico{flex:none;width:34px;height:34px;border-radius:9px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;letter-spacing:.02em;text-transform:uppercase}
+    .doc-main{flex:1;min-width:0}
+    .doc-name{font-size:13.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .doc-meta{display:flex;flex-wrap:wrap;gap:5px 10px;font-size:11.5px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+    .doc-meta span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+    .del{align-self:flex-start;border:1px solid var(--border);background:#fff;border-radius:8px;padding:4px 8px;cursor:pointer;color:#8a93a0;font-size:12px;line-height:1.3;white-space:nowrap}
+    .del:hover{color:var(--bad);border-color:#fca5a5;background:#fff7f7}
+    .empty{padding:18px 4px;text-align:center;color:var(--muted);font-size:13px;line-height:1.5}
+    /* chat */
+    .chat-panel{display:flex;flex-direction:column;min-height:calc(100vh - 140px);max-height:calc(100vh - 110px)}
+    .messages{flex:1;overflow:auto;padding:6px 18px 12px;display:flex;flex-direction:column;gap:12px}
+    .msg{display:flex;flex-direction:column;max-width:min(92%,820px)}
+    .msg.user{align-self:flex-end;align-items:flex-end}
+    .msg.assistant{align-self:flex-start}
+    .bubble{padding:11px 14px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px}
+    .user .bubble{background:#2563eb;color:#fff;border-bottom-right-radius:5px}
+    .assistant .bubble{background:#f2f4f8;color:var(--text);border-bottom-left-radius:5px}
+    .assistant .bubble.error{background:#fff1f1;color:#b91c1c;border:1px solid #fecaca}
+    .welcome{align-self:stretch;max-width:100%;background:#fafbfd;border:1px dashed var(--border);border-radius:14px;padding:16px 18px;color:var(--muted);font-size:13.5px}
+    .welcome b{color:var(--text);font-size:14px}
+    .suggestions{display:flex;flex-wrap:wrap;gap:8px;margin-top:11px}
+    .chip{border:1px solid var(--border);background:#fff;border-radius:999px;padding:6px 11px;font-size:12.5px;color:#3b4757;cursor:pointer}
+    .chip:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+    .sources{margin-top:8px;display:flex;flex-direction:column;gap:6px;width:100%;max-width:100%}
+    .sources-title{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;padding-left:2px}
+    details.source{border:1px solid var(--border);border-radius:10px;background:#fff;font-size:12.5px;overflow:hidden}
+    details.source summary{cursor:pointer;padding:8px 11px;color:#3b4757;list-style:none;display:flex;align-items:center;gap:8px;user-select:none}
+    details.source summary::-webkit-details-marker{display:none}
+    details.source summary:before{content:"▸";font-size:11px;color:#8a93a0;transition:transform .15s ease}
+    details.source[open] summary:before{transform:rotate(90deg)}
+    .src-doc{font-weight:600;overflow-wrap:anywhere}
+    .src-score{margin-left:auto;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .src-excerpt{padding:0 12px 10px;color:#4b5563;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:190px;overflow:auto}
+    /* pending status */
+    .status-card{display:flex;flex-direction:column;gap:7px;min-width:280px}
+    .status-row{display:flex;align-items:center;gap:9px}
+    .spinner{width:15px;height:15px;border:2px solid #cfd8e6;border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;flex:none}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .status-label{font-size:13.5px;font-weight:600;color:#2b3444}
+    .status-elapsed{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+    .status-card .bar{margin-top:0}
+    .status-detail{font-size:12px;color:var(--muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .ask{display:flex;gap:9px;align-items:flex-end;border-top:1px solid #e8ebf0;padding:13px 16px 15px;background:#fff;border-radius:0 0 var(--radius) var(--radius)}
+    .ask textarea{flex:1;min-width:0;resize:none;border:1px solid #d5dbe4;border-radius:11px;padding:10px 12px;font:inherit;line-height:1.45;color:var(--text);max-height:140px;outline:none;background:#fff}
+    .ask textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+    .ask button{border:0;background:#1f2937;color:#fff;border-radius:11px;padding:10px 17px;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+    .ask button:hover{background:#111827}
+    .ask button:disabled{opacity:.55;cursor:not-allowed}
+    .footnote{font-size:11.5px;color:#8a93a0;margin-top:10px;text-align:center}
+    @media(max-width:920px){
+      .grid{grid-template-columns:1fr}
+      .chat-panel{min-height:70vh;max-height:none}
+      .messages{max-height:62vh}
+      .docs-list{max-height:none}
+    }
+  </style>
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <div>
+      <h1>Помощник по документам</h1>
+      <p class="subtitle">Локальный поиск и ответы с источниками · всё работает на этом компьютере</p>
+    </div>
+    <div class="badges" id="healthBadges">
+      <span class="badge"><i class="dot" id="hDb"></i>Приложение</span>
+      <span class="badge"><i class="dot" id="hQdrant"></i>Qdrant</span>
+      <span class="badge"><i class="dot" id="hReranker"></i>Реранкер</span>
+      <span class="badge"><i class="dot" id="hOllama"></i>Ollama</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="panel docs-panel">
+      <div class="panel-head"><h2>Документы<span class="count" id="docsCount"></span></h2></div>
+      <div class="docs-body">
+        <label class="dropzone" id="dropzone">
+          <strong>Перетащите файлы сюда или нажмите, чтобы выбрать</strong>
+          <span>PDF, DOCX, TXT, Markdown, PNG, JPG, TIFF · сканы распознаются (Granite-Docling)</span>
+          <input id="file" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.tif,.tiff">
+        </label>
+        <div class="uploads" id="uploads"></div>
+        <div class="docs-list" id="documents"></div>
+      </div>
+    </section>
+
+    <section class="panel chat-panel">
+      <div class="panel-head"><h2>Чат</h2></div>
+      <div class="messages" id="messages">
+        <div class="welcome" id="welcome">
+          <b>Задайте вопрос по загруженным документам.</b><br>
+          Я найду подходящие фрагменты, переранжирую их и отвечу с указанием источников.<br>
+          <div class="suggestions">
+            <button class="chip" data-q="Что является высшей ценностью согласно Конституции Российской Федерации?">Высшая ценность по Конституции</button>
+            <button class="chip" data-q="Какие права и свободы человека гарантирует Конституция?">Права и свободы человека</button>
+            <button class="chip" data-q="Кто является гарантом Конституции Российской Федерации?">Гарант Конституции</button>
+          </div>
+        </div>
+      </div>
+      <form class="ask" id="ask">
+        <textarea id="question" rows="1" autocomplete="off" placeholder="Задайте вопрос по загруженным документам…"></textarea>
+        <button id="askBtn" type="submit">Спросить</button>
+      </form>
+    </section>
+  </div>
+  <div class="footnote" id="footnote">История чата не сохраняется. Документы и индекс хранятся локально.</div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  const state = {
+    uploads: new Map(),      // local id -> upload item
+    docNames: new Map(),     // document id -> name (for error messages)
+    chatBusy: false,
+    pollTimers: new Map(),   // job id -> timeout handle
+  };
+
+  // ---------- helpers ----------
+  function fmtSize(bytes) {
+    const n = Number(bytes || 0);
+    if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1).replace('.', ',') + ' МБ';
+    if (n >= 1024) return Math.max(1, Math.round(n / 1024)) + ' КБ';
+    return n + ' Б';
+  }
+  function fmtDate(sqliteUtc) {
+    if (!sqliteUtc) return '';
+    const d = new Date(sqliteUtc.replace(' ', 'T') + 'Z');
+    if (Number.isNaN(d.getTime())) return sqliteUtc;
+    return d.toLocaleString('ru-RU', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
+  }
+  function fmtElapsed(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return s + ' с';
+    return Math.floor(s / 60) + ' мин ' + String(s % 60).padStart(2, '0') + ' с';
+  }
+  function fileExt(name) {
+    const i = name.lastIndexOf('.');
+    return i >= 0 ? name.slice(i + 1).toLowerCase() : 'doc';
+  }
+  async function getJson(url, opts) {
+    const r = await fetch(url, opts);
+    let v = null;
+    try { v = await r.json(); } catch (_) {}
+    if (!r.ok) throw new Error((v && v.error) || ('Ошибка сервера (' + r.status + ')'));
+    return v;
+  }
+  function scrollMessages() {
+    const m = $('messages');
+    m.scrollTop = m.scrollHeight;
+  }
+
+  // ---------- health badges ----------
+  async function refreshHealth() {
+    const setDot = (el, cls) => { el.className = 'dot ' + cls; };
+    try {
+      const h = await getJson('/health');
+      setDot($('hDb'), h.status === 'ok' ? 'ok' : 'bad');
+      setDot($('hQdrant'), h.qdrant ? 'ok' : 'bad');
+      setDot($('hReranker'), h.reranker === true ? 'ok' : (h.reranker === 'disabled' ? 'warn' : 'bad'));
+      setDot($('hOllama'), h.ollama ? 'ok' : 'bad');
+    } catch (_) {
+      ['hDb','hQdrant','hReranker','hOllama'].forEach(id => setDot($(id), 'bad'));
+    }
+  }
+
+  // ---------- documents ----------
+  async function refreshDocs() {
+    let docs = [];
+    try { docs = await getJson('/api/documents'); } catch (e) {
+      $('documents').innerHTML = '<div class="empty">Не удалось получить список документов: ' + esc(e.message) + '</div>';
+      return;
+    }
+    state.docNames = new Map(docs.map(d => [d.id, d.name]));
+    $('docsCount').textContent = docs.length ? '· ' + docs.length : '';
+    if (!docs.length) {
+      $('documents').innerHTML = '<div class="empty">Пока нет документов.<br>Загрузите PDF, DOCX, TXT, Markdown или скан (PNG/JPG/TIFF).</div>';
+      return;
+    }
+    $('documents').innerHTML = docs.map(d => `
+      <article class="doc-card">
+        <div class="doc-ico">${esc(fileExt(d.name).slice(0, 4))}</div>
+        <div class="doc-main">
+          <div class="doc-name" title="${esc(d.name)}">${esc(d.name)}</div>
+          <div class="doc-meta">
+            <span>${d.pages ? 'стр. ' + d.pages : 'текст'}</span>
+            <span>${d.chunks} фрагм.</span>
+            <span>${fmtSize(d.size_bytes)}</span>
+            <span>${fmtDate(d.created_at)}</span>
+          </div>
+        </div>
+        <button class="del" data-id="${esc(d.id)}" title="Удалить документ и его поисковый индекс">Удалить</button>
+      </article>`).join('');
+    $('documents').querySelectorAll('.del').forEach(btn => {
+      btn.onclick = async () => {
+        const name = state.docNames.get(btn.dataset.id) || 'документ';
+        if (!confirm('Удалить «' + name + '» и его поисковый индекс?')) return;
+        btn.disabled = true;
+        try {
+          await getJson('/api/documents/' + encodeURIComponent(btn.dataset.id), { method: 'DELETE' });
+        } catch (e) {
+          alert('Не удалось удалить: ' + e.message);
+        }
+        refreshDocs();
+      };
+    });
+  }
+
+  // ---------- uploads with progress ----------
+  function renderUploads() {
+    const box = $('uploads');
+    const items = Array.from(state.uploads.values());
+    if (!items.length) { box.innerHTML = ''; return; }
+    box.innerHTML = items.map(u => {
+      const pct = Math.max(0, Math.min(100, Math.round(u.progress || 0)));
+      const isError = u.state === 'error';
+      let metaLeft = '';
+      if (!isError && u.total > 0) metaLeft = 'Фрагменты: ' + (u.processed || 0) + ' из ' + u.total;
+      else if (!isError) metaLeft = u.state === 'uploading' ? 'Передача файла на сервер' : 'Ожидание обработки';
+      const elapsed = u.elapsed_ms ? fmtElapsed(u.elapsed_ms) : '';
+      return `
+        <div class="upload-card ${isError ? 'error' : ''}" data-upload="${esc(u.localId)}">
+          <div class="upload-top">
+            <div style="min-width:0">
+              <div class="upload-name" title="${esc(u.name)}">${esc(u.name)}</div>
+              <div class="upload-stage">${esc(u.stage_label || 'Подготовка…')}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              ${isError ? '' : `<span class="upload-pct">${pct}%</span>`}
+              ${isError || u.state === 'done' ? `<button class="tiny-btn" data-dismiss="${esc(u.localId)}">${isError ? 'Убрать' : 'OK'}</button>` : ''}
+            </div>
+          </div>
+          ${isError ? '' : `<div class="bar"><i style="width:${pct}%"></i></div>`}
+          <div class="upload-detail">${esc(isError ? (u.error || 'Ошибка обработки') : (u.detail || '…'))}</div>
+          <div class="upload-meta"><span>${esc(metaLeft)}</span><span>${esc(elapsed)}</span></div>
+        </div>`;
+    }).join('');
+    box.querySelectorAll('[data-dismiss]').forEach(btn => {
+      btn.onclick = () => { state.uploads.delete(btn.dataset.dismiss); renderUploads(); };
+    });
+  }
+
+  function updateUpload(localId, patch) {
+    const item = state.uploads.get(localId);
+    if (!item) return null;
+    Object.assign(item, patch);
+    renderUploads();
+    return item;
+  }
+
+  function stopPolling(jobId) {
+    const t = state.pollTimers.get(jobId);
+    if (t) { clearTimeout(t); state.pollTimers.delete(jobId); }
+  }
+
+  function pollUploadJob(jobId, localId) {
+    stopPolling(jobId);
+    const tick = async () => {
+      try {
+        const job = await getJson('/api/jobs/' + encodeURIComponent(jobId));
+        if (job.state === 'running') {
+          updateUpload(localId, {
+            state: 'running', progress: job.progress, stage_label: job.stage_label,
+            detail: job.detail, processed: job.processed, total: job.total, elapsed_ms: job.elapsed_ms,
+          });
+          state.pollTimers.set(jobId, setTimeout(tick, 500));
+        } else if (job.state === 'done') {
+          updateUpload(localId, {
+            state: 'done', progress: 100, stage_label: 'Готово — документ проиндексирован',
+            detail: job.result ? ('Фрагментов: ' + job.result.chunks + (job.result.pages ? ' · страниц: ' + job.result.pages : '')) : '',
+            elapsed_ms: job.elapsed_ms,
+          });
+          refreshDocs();
+          setTimeout(() => { if (state.uploads.has(localId)) { state.uploads.delete(localId); renderUploads(); } }, 5000);
+        } else {
+          updateUpload(localId, {
+            state: 'error', stage_label: 'Ошибка обработки',
+            error: job.error || 'Неизвестная ошибка', elapsed_ms: job.elapsed_ms,
+          });
+        }
+      } catch (e) {
+        state.pollTimers.set(jobId, setTimeout(tick, 1500));
+      }
+    };
+    tick();
+  }
+
+  let uploadSeq = 0;
+  function uploadFile(file) {
+    const localId = 'u' + (++uploadSeq);
+    state.uploads.set(localId, {
+      localId, name: file.name, state: 'uploading', progress: 0,
+      stage_label: 'Загрузка файла на сервер…', detail: fmtSize(file.size), processed: 0, total: 0, elapsed_ms: 0,
+    });
+    renderUploads();
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/documents');
+    xhr.upload.onprogress = ev => {
+      if (!ev.lengthComputable) return;
+      const pct = Math.min(100, (ev.loaded / ev.total) * 100);
+      const item = state.uploads.get(localId);
+      if (item && (item.state === 'uploading' || item.state === 'running')) {
+        item.progress = pct;
+        item.stage_label = 'Загрузка файла на сервер…';
+        item.detail = fmtSize(ev.loaded) + ' из ' + fmtSize(ev.total);
+        renderUploads();
+      }
+    };
+    xhr.upload.onload = () => {
+      const item = state.uploads.get(localId);
+      if (item && item.state === 'uploading') {
+        item.progress = 3;
+        item.stage_label = 'Файл передан, начинаю обработку…';
+        renderUploads();
+      }
+    };
+    xhr.onerror = () => {
+      updateUpload(localId, { state: 'error', stage_label: 'Ошибка загрузки', error: 'Не удалось соединиться с сервером' });
+    };
+    xhr.onload = () => {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch (_) {}
+      if (xhr.status >= 200 && xhr.status < 300 && body && body.job_id) {
+        const item = state.uploads.get(localId);
+        if (item) {
+          item.state = 'running';
+          item.progress = 4;
+          item.stage_label = 'Извлечение текста и OCR';
+          item.detail = 'Задача принята сервером, запускаю Docling…';
+          renderUploads();
+        }
+        pollUploadJob(body.job_id, localId);
+      } else {
+        updateUpload(localId, {
+          state: 'error', stage_label: 'Ошибка загрузки',
+          error: (body && body.error) || ('Сервер отклонил файл (код ' + xhr.status + ')'),
+        });
+      }
+    };
+    const form = new FormData();
+    form.append('file', file);
+    xhr.send(form);
+  }
+
+  $('file').onchange = e => {
+    Array.from(e.target.files || []).forEach(uploadFile);
+    e.target.value = '';
+  };
+  const dz = $('dropzone');
+  ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag'); }));
+  ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('drag'); }));
+  dz.addEventListener('drop', e => {
+    Array.from((e.dataTransfer && e.dataTransfer.files) || []).forEach(uploadFile);
+  });
+
+  async function resumeRunningUploads() {
+    try {
+      const data = await getJson('/api/jobs');
+      const jobs = (data && data.jobs) || [];
+      jobs.filter(j => j.kind === 'upload' && j.state === 'running').forEach(job => {
+        const localId = 'resume-' + job.id;
+        if (state.uploads.has(localId)) return;
+        state.uploads.set(localId, {
+          localId, name: job.detail && /Docling: /.test(job.detail) ? 'Документ' : 'Документ',
+          state: 'running', progress: job.progress, stage_label: job.stage_label,
+          detail: job.detail, processed: job.processed, total: job.total, elapsed_ms: job.elapsed_ms,
+        });
+        renderUploads();
+        pollUploadJob(job.id, localId);
+      });
+    } catch (_) {}
+  }
+
+  // ---------- chat ----------
+  function appendUserMessage(text) {
+    const wrap = document.createElement('div');
+    wrap.className = 'msg user';
+    wrap.innerHTML = '<div class="bubble">' + esc(text) + '</div>';
+    $('messages').append(wrap);
+    scrollMessages();
+  }
+
+  function createPendingAssistant() {
+    const wrap = document.createElement('div');
+    wrap.className = 'msg assistant';
+    wrap.innerHTML = `
+      <div class="bubble status-bubble" style="min-width:min(360px,80vw)">
+        <div class="status-card">
+          <div class="status-row">
+            <span class="spinner"></span>
+            <span class="status-label">Подготовка вопроса…</span>
+            <span class="status-elapsed">0 с</span>
+          </div>
+          <div class="bar"><i style="width:4%"></i></div>
+          <div class="status-detail"></div>
+        </div>
+      </div>`;
+    $('messages').append(wrap);
+    scrollMessages();
+    return wrap;
+  }
+
+  function updatePendingAssistant(el, job) {
+    const label = el.querySelector('.status-label');
+    const elapsed = el.querySelector('.status-elapsed');
+    const bar = el.querySelector('.bar > i');
+    const detail = el.querySelector('.status-detail');
+    if (label) label.textContent = job.stage_label || 'Обработка…';
+    if (elapsed) elapsed.textContent = fmtElapsed(job.elapsed_ms || 0);
+    if (bar) bar.style.width = Math.max(2, Math.min(100, job.progress || 0)) + '%';
+    if (detail) detail.textContent = job.detail || '';
+  }
+
+  function renderSources(sources) {
+    if (!sources || !sources.length) return '';
+    return '<div class="sources"><div class="sources-title">Источники</div>' + sources.map((s, i) => `
+      <details class="source" ${i === 0 ? 'open' : ''}>
+        <summary>
+          <span class="src-doc">${esc(s.document_name)} — стр. ${esc(s.page)}</span>
+          <span class="src-score">релевантность ${Number(s.score || 0).toFixed(3)}</span>
+        </summary>
+        <div class="src-excerpt">${esc(s.excerpt)}</div>
+      </details>`).join('') + '</div>';
+  }
+
+  function finishAssistantPending(el, answer, sources) {
+    el.innerHTML = '<div class="bubble">' + esc(answer) + '</div>' + renderSources(sources);
+    scrollMessages();
+  }
+
+  function failAssistantPending(el, message) {
+    el.innerHTML = '<div class="bubble error">' + esc(message) + '</div>';
+    scrollMessages();
+  }
+
+  async function askQuestion(question) {
+    if (state.chatBusy) return;
+    state.chatBusy = true;
+    $('askBtn').disabled = true;
+    const welcome = $('welcome');
+    if (welcome) welcome.remove();
+    appendUserMessage(question);
+    const pending = createPendingAssistant();
+
+    const tick = async jobId => {
+      try {
+        const job = await getJson('/api/jobs/' + encodeURIComponent(jobId));
+        if (job.state === 'running') {
+          updatePendingAssistant(pending, job);
+          state.pollTimers.set(jobId, setTimeout(() => tick(jobId), 400));
+        } else if (job.state === 'done') {
+          const res = job.result || {};
+          if (pending.isConnected) finishAssistantPending(pending, res.answer || 'Пустой ответ', res.sources || []);
+          state.chatBusy = false;
+          $('askBtn').disabled = false;
+        } else {
+          if (pending.isConnected) failAssistantPending(pending, 'Ошибка: ' + (job.error || 'не удалось получить ответ'));
+          state.chatBusy = false;
+          $('askBtn').disabled = false;
+        }
+      } catch (e) {
+        state.pollTimers.set(jobId, setTimeout(() => tick(jobId), 1200));
+      }
+    };
+
+    try {
+      const started = await getJson('/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question }),
+      });
+      tick(started.job_id);
+    } catch (e) {
+      failAssistantPending(pending, 'Ошибка: ' + e.message);
+      state.chatBusy = false;
+      $('askBtn').disabled = false;
+    }
+  }
+
+  const ta = $('question');
+  function autoGrow() {
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(140, ta.scrollHeight) + 'px';
+  }
+  ta.addEventListener('input', autoGrow);
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      $('ask').requestSubmit();
+    }
+  });
+  $('ask').addEventListener('submit', e => {
+    e.preventDefault();
+    const q = ta.value.trim();
+    if (!q || state.chatBusy) return;
+    ta.value = '';
+    autoGrow();
+    askQuestion(q);
+  });
+  document.querySelectorAll('.chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      if (state.chatBusy) return;
+      ta.value = chip.dataset.q || chip.textContent;
+      autoGrow();
+      ta.focus();
+    });
+  });
+
+  // ---------- init ----------
+  refreshHealth();
+  setInterval(refreshHealth, 20000);
+  refreshDocs();
+  resumeRunningUploads();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+transformers>=5.23,<6
+huggingface-hub<3
+safetensors

@@ -1,0 +1,3 @@
+docling[vlm]>=2.159,<2.160
+# Granite-Docling V2 500M requires the native GraniteDocling architecture (5.23+).
+transformers>=5.23,<6

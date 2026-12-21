@@ -1,0 +1,14 @@
+/target/
+/data/
+/venv/
+/.venv/
+__pycache__/
+*.py[cod]
+.env
+.DS_Store
+
+# Локальные тестовые документы и архивы образов
+/resources/
+/*.tar.gz
+/*.tgz
+/*.tar

@@ -1,0 +1,66 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.4
+    container_name: local-docs-qdrant
+    volumes:
+      - qdrant-data:/qdrant/storage
+    restart: unless-stopped
+
+  reranker:
+    build:
+      context: .
+      dockerfile: Dockerfile.reranker
+      args:
+        HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+    image: local-docs-assistant-reranker:latest
+    container_name: local-docs-reranker
+    environment:
+      RERANK_MAX_LENGTH: ${RERANK_MAX_LENGTH:-512}
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+    image: local-docs-assistant:latest
+    container_name: local-docs-assistant
+    depends_on:
+      - qdrant
+      - reranker
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8080
+      DATABASE_PATH: /data/assistant.sqlite3
+      DOCUMENTS_PATH: /data/documents
+      # On macOS Ollama should run natively on the host (Metal acceleration).
+      # Docker Desktop resolves host.docker.internal to the Mac itself.
+      OLLAMA_URL: ${OLLAMA_URL_DOCKER:-http://host.docker.internal:11434}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+      EMBEDDING_NUM_GPU: ${EMBEDDING_NUM_GPU:--1}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-1024}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-chunks}
+      RERANKER_URL: ${RERANKER_URL_DOCKER:-http://reranker:8001}
+      RETRIEVE_TOP_K: ${RETRIEVE_TOP_K:-10}
+      RERANK_TOP_K: ${RERANK_TOP_K:-5}
+      RERANK_MIN_SCORE: ${RERANK_MIN_SCORE:-0.1}
+      OCR_MODE: ${OCR_MODE:-auto}
+      PYTHON_EXECUTABLE: /opt/venv/bin/python
+      PYTHON_WORKER: /app/python/worker.py
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - assistant-data:/data
+    restart: unless-stopped
+
+volumes:
+  assistant-data:
+  qdrant-data:
