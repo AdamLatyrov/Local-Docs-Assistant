@@ -13,7 +13,7 @@ A small, local-first assistant for searching corporate documents and answering q
 - **BGE Reranker v2 M3** (`python/reranker.py`, CPU) reorders the top candidates from Qdrant before they are sent to the LLM. Without a reranker URL the app falls back to vector order.
 - The app binds to `127.0.0.1` by default.
 
-Retrieval flow (hybrid search, `HYBRID_SEARCH=1`): cleaned question → BGE-M3 embedding (Ollama) → one Qdrant query with two prefetches: dense top-20 by cosine similarity (minimum score 0.25) **and** lexical BM25 top-20 over the `content` full-text index → Reciprocal Rank Fusion (RRF) → top-12 candidates → BGE Reranker v2 M3 (512 tokens per pair) → top-5 (minimum rerank score 0.1) → Qwen via Ollama (`think: false`) with `[S1]…[S5]` sources. With `HYBRID_SEARCH=0` only the dense channel is used; if hybrid search fails, the app automatically falls back to dense-only.
+Retrieval flow (hybrid search, `HYBRID_SEARCH=1`): cleaned question → BGE-M3 embedding (Ollama) → one Qdrant query with two prefetches: dense top-20 by cosine similarity (minimum score 0.25) **and** lexical BM25 top-20 over the `content` full-text index → Reciprocal Rank Fusion (RRF) → top-12 candidates → BGE Reranker v2 M3 (512 tokens per pair) → top-5 (minimum rerank score 0.1) → Qwen via Ollama (`think: false`) with `[S1]…[S5]` sources. The channels do not exclude each other: Qdrant queries both independently, unions their candidates and ranks them by RRF; if one channel returns nothing, the results of the other are used. With `HYBRID_SEARCH=0` only the dense channel is used; if hybrid search fails, the app automatically falls back to dense-only.
 
 ## OCR modes
 
