@@ -3,7 +3,10 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -47,9 +50,13 @@ struct Config {
     qdrant_collection: String,
     embedding_dimension: usize,
     reranker_url: String,
+    hybrid_search: bool,
     retrieve_top_k: usize,
+    rerank_candidates: usize,
     rerank_top_k: usize,
     rerank_min_score: f32,
+    bm25_k: f32,
+    bm25_b: f32,
 }
 
 #[derive(Clone)]
@@ -58,6 +65,7 @@ struct AppState {
     db: Arc<Mutex<Connection>>,
     http: reqwest::Client,
     jobs: Arc<Mutex<HashMap<String, Job>>>,
+    content_index_ready: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -194,15 +202,33 @@ fn load_config() -> Config {
             .parse::<usize>()
             .unwrap_or(1024),
         reranker_url: value("RERANKER_URL", "").trim_end_matches('/').to_owned(),
-        retrieve_top_k: value("RETRIEVE_TOP_K", "10")
+        hybrid_search: !matches!(
+            value("HYBRID_SEARCH", "1").to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        ),
+        // Per-channel prefetch limit for the dense and BM25 retrievers.
+        retrieve_top_k: value("RETRIEVE_TOP_K", "20")
             .parse::<usize>()
-            .unwrap_or(10)
+            .unwrap_or(20)
+            .max(1),
+        // How many fused candidates are sent to the reranker.
+        rerank_candidates: value("RERANK_CANDIDATES", "12")
+            .parse::<usize>()
+            .unwrap_or(12)
             .max(1),
         rerank_top_k: value("RERANK_TOP_K", "5")
             .parse::<usize>()
             .unwrap_or(5)
             .max(1),
         rerank_min_score: value("RERANK_MIN_SCORE", "0.1").parse().unwrap_or(0.1),
+        bm25_k: value("BM25_K", "1.2")
+            .parse::<f32>()
+            .unwrap_or(1.2)
+            .max(0.0),
+        bm25_b: value("BM25_B", "0.75")
+            .parse::<f32>()
+            .unwrap_or(0.75)
+            .clamp(0.0, 1.0),
     }
 }
 
@@ -512,40 +538,71 @@ async fn qdrant_ensure_collection(state: &AppState) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| format!("Qdrant request failed: {e}"))?;
-    if response.status().is_success() {
-        return Ok(());
-    }
-    if response.status().as_u16() != 404 {
+    if response.status().as_u16() == 404 {
+        let response = state
+            .http
+            .put(&url)
+            .timeout(Duration::from_secs(10))
+            .json(
+                &json!({"vectors": {"size": state.config.embedding_dimension, "distance": "Cosine"}}),
+            )
+            .send()
+            .await
+            .map_err(|e| format!("Qdrant create collection failed: {e}"))?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let text = response.text().await.unwrap_or_default();
+            return Err(format!(
+                "Qdrant create collection returned {status}: {}",
+                text.chars().take(300).collect::<String>()
+            ));
+        }
+        // Payload index for filtering points by document (optional for small data,
+        // but makes deletions fast and is idempotent).
+        let _ = state
+            .http
+            .put(format!("{url}/index?wait=true"))
+            .timeout(Duration::from_secs(10))
+            .json(&json!({"field_name": "document_id", "field_schema": "keyword"}))
+            .send()
+            .await;
+    } else if !response.status().is_success() {
         return Err(format!(
             "Qdrant returned {} while checking collection",
             response.status()
         ));
     }
-    let response = state
-        .http
-        .put(&url)
-        .timeout(Duration::from_secs(10))
-        .json(&json!({"vectors": {"size": state.config.embedding_dimension, "distance": "Cosine"}}))
-        .send()
-        .await
-        .map_err(|e| format!("Qdrant create collection failed: {e}"))?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "Qdrant create collection returned {status}: {}",
-            text.chars().take(300).collect::<String>()
-        ));
+    // Full-text payload index with BM25 scoring for the lexical retriever.
+    // Qdrant builds it from the already stored `content` payload field, so no
+    // data re-upload is needed for existing collections. Created once per app
+    // run; hybrid search falls back to dense-only if it cannot be created.
+    if state.config.hybrid_search && !state.content_index_ready.load(Ordering::Relaxed) {
+        let index_response = state
+            .http
+            .put(format!("{url}/index?wait=true"))
+            .timeout(Duration::from_secs(120))
+            .json(&json!({
+                "field_name": "content",
+                "field_schema": {
+                    "type": "text",
+                    "scoring": true,
+                    "stemmer": {"type": "snowball", "language": "russian"}
+                }
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Qdrant full-text index request failed: {e}"))?;
+        if index_response.status().is_success() {
+            state.content_index_ready.store(true, Ordering::Relaxed);
+        } else {
+            let status = index_response.status();
+            let text = index_response.text().await.unwrap_or_default();
+            eprintln!(
+                "Warning: could not create BM25 full-text index on 'content' ({status}): {}",
+                text.chars().take(200).collect::<String>()
+            );
+        }
     }
-    // Payload index for filtering points by document (optional for small data,
-    // but makes deletions fast and is idempotent).
-    let _ = state
-        .http
-        .put(format!("{url}/index?wait=true"))
-        .timeout(Duration::from_secs(10))
-        .json(&json!({"field_name": "document_id", "field_schema": "keyword"}))
-        .send()
-        .await;
     Ok(())
 }
 
@@ -594,16 +651,12 @@ async fn qdrant_delete_document(state: &AppState, document_id: &str) -> Result<(
     Ok(())
 }
 
-async fn qdrant_search(
-    state: &AppState,
-    vector: &[f32],
-    limit: usize,
-) -> Result<Vec<QdrantHit>, String> {
+async fn qdrant_query(state: &AppState, payload: &Value) -> Result<Vec<QdrantHit>, String> {
     let response = state
         .http
         .post(format!("{}/points/query", collection_url(state)))
         .timeout(Duration::from_secs(30))
-        .json(&json!({"query": vector, "limit": limit, "with_payload": true}))
+        .json(payload)
         .send()
         .await
         .map_err(|e| format!("Qdrant search request failed: {e}"))?;
@@ -636,6 +689,66 @@ async fn qdrant_search(
         }
     }
     Ok(hits)
+}
+
+struct SearchResult {
+    hits: Vec<QdrantHit>,
+    used_hybrid: bool,
+}
+
+async fn qdrant_search(
+    state: &AppState,
+    vector: &[f32],
+    query_text: &str,
+) -> Result<SearchResult, String> {
+    let dense_body = json!({
+        "query": vector,
+        "limit": state.config.rerank_candidates,
+        "with_payload": true
+    });
+    if state.config.hybrid_search && !query_text.trim().is_empty() {
+        let prefetch_limit = state.config.retrieve_top_k;
+        let hybrid_body = json!({
+            "prefetch": [
+                {
+                    "query": vector,
+                    "limit": prefetch_limit,
+                    "score_threshold": MIN_VECTOR_SCORE
+                },
+                {
+                    "query": {
+                        "text": {
+                            "query": query_text,
+                            "scoring": {
+                                "bm25": {"k": state.config.bm25_k, "b": state.config.bm25_b}
+                            }
+                        }
+                    },
+                    "using": "content",
+                    "limit": prefetch_limit
+                }
+            ],
+            "query": {"fusion": "rrf"},
+            "limit": state.config.rerank_candidates,
+            "with_payload": true
+        });
+        match qdrant_query(state, &hybrid_body).await {
+            Ok(hits) => {
+                return Ok(SearchResult {
+                    hits,
+                    used_hybrid: true,
+                });
+            }
+            Err(e) => {
+                eprintln!("Hybrid search failed, falling back to dense-only search: {e}");
+            }
+        }
+    }
+    let hits = qdrant_query(state, &dense_body).await?;
+    Ok(SearchResult {
+        hits,
+        used_hybrid: false,
+    })
 }
 
 async fn rerank(state: &AppState, query: &str, passages: &[String]) -> Result<Vec<f32>, String> {
@@ -1276,29 +1389,48 @@ async fn process_chat(state: AppState, job_id: String, raw_question: String) {
             return;
         }
     };
+    let hybrid_enabled = state.config.hybrid_search;
     update_job(&state, &job_id, |job| {
         job.stage = "searching".to_owned();
-        job.stage_label = "Поиск в Qdrant".to_owned();
+        job.stage_label = if hybrid_enabled {
+            "Гибридный поиск (вектор + BM25)".to_owned()
+        } else {
+            "Поиск в Qdrant".to_owned()
+        };
         job.progress = 25.0;
-        job.detail = format!(
-            "Ищу до {} ближайших фрагментов по косинусной близости…",
-            state.config.retrieve_top_k
-        );
+        job.detail = if hybrid_enabled {
+            format!(
+                "Векторный канал: топ-{}; BM25 по словам вопроса: топ-{}; объединение RRF → до {} кандидатов…",
+                state.config.retrieve_top_k,
+                state.config.retrieve_top_k,
+                state.config.rerank_candidates
+            )
+        } else {
+            format!(
+                "Ищу до {} ближайших фрагментов по косинусной близости…",
+                state.config.rerank_candidates
+            )
+        };
     });
     if let Err(e) = qdrant_ensure_collection(&state).await {
         fail_job(&state, &job_id, format!("Qdrant: {e}"));
         return;
     }
-    let hits = match qdrant_search(&state, &query_embedding, state.config.retrieve_top_k).await {
-        Ok(hits) => hits,
+    let search = match qdrant_search(&state, &query_embedding, &question).await {
+        Ok(search) => search,
         Err(e) => {
             fail_job(&state, &job_id, format!("Qdrant: {e}"));
             return;
         }
     };
-    let mut candidates: Vec<Candidate> = hits
+    let used_hybrid = search.used_hybrid;
+    let mut candidates: Vec<Candidate> = search
+        .hits
         .into_iter()
-        .filter(|hit| hit.score >= MIN_VECTOR_SCORE)
+        // In hybrid mode scores are RRF ranks from both channels: dense
+        // prefetch already applies MIN_VECTOR_SCORE, so only dense-only
+        // results are filtered by cosine here.
+        .filter(|hit| used_hybrid || hit.score >= MIN_VECTOR_SCORE)
         .map(|hit| Candidate {
             document_id: hit.payload.document_id,
             document_name: hit.payload.document_name,
@@ -1319,6 +1451,15 @@ async fn process_chat(state: AppState, job_id: String, raw_question: String) {
         );
         return;
     }
+    let found_count = candidates.len();
+    update_job(&state, &job_id, |job| {
+        job.progress = 40.0;
+        job.detail = if used_hybrid {
+            format!("Гибридный поиск (вектор + BM25, RRF): {found_count} кандидатов")
+        } else {
+            format!("Векторный поиск: {found_count} кандидатов")
+        };
+    });
     if !state.config.reranker_url.is_empty() {
         let passages: Vec<String> = candidates.iter().map(|c| c.content.clone()).collect();
         let count = passages.len();
@@ -1453,6 +1594,7 @@ async fn main() {
         db: Arc::new(Mutex::new(db)),
         http: reqwest::Client::new(),
         jobs: Arc::new(Mutex::new(HashMap::new())),
+        content_index_ready: Arc::new(AtomicBool::new(false)),
     };
     // In Docker Compose Qdrant may start at the same time as the app. Prepare
     // the collection in the background so the HTTP server starts immediately.

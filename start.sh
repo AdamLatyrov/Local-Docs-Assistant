@@ -53,7 +53,7 @@ if [[ -f .env ]]; then
     key="$(printf '%s' "$key" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
     value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
     case "$key" in
-      LLM_MODEL|EMBEDDING_MODEL|EMBEDDING_DIMENSION|EMBEDDING_NUM_GPU|MAX_UPLOAD_MB|APP_PORT|OLLAMA_URL_DOCKER|OMP_NUM_THREADS|NO_OPEN|QDRANT_COLLECTION|RERANKER_URL_DOCKER|RETRIEVE_TOP_K|RERANK_TOP_K|RERANK_MIN_SCORE|RERANK_MAX_LENGTH|OCR_MODE|HF_ENDPOINT)
+      LLM_MODEL|EMBEDDING_MODEL|EMBEDDING_DIMENSION|EMBEDDING_NUM_GPU|MAX_UPLOAD_MB|APP_PORT|OLLAMA_URL_DOCKER|OMP_NUM_THREADS|NO_OPEN|QDRANT_COLLECTION|RERANKER_URL_DOCKER|HYBRID_SEARCH|RETRIEVE_TOP_K|RERANK_CANDIDATES|BM25_K|BM25_B|RERANK_TOP_K|RERANK_MIN_SCORE|RERANK_MAX_LENGTH|OCR_MODE|HF_ENDPOINT)
         if ! printenv "$key" >/dev/null 2>&1; then
           export "$key=$value"
         fi

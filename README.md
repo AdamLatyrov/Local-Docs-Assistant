@@ -5,7 +5,7 @@ A small, local-first assistant for searching corporate documents and answering q
 ## Architecture
 
 - Rust and Axum serve the web UI and API.
-- SQLite stores document metadata and page-aware chunks; **Qdrant** stores the vector index (payload: `document_id`, `document_name`, `page`, `content`, `chunk_index`).
+- SQLite stores document metadata and page-aware chunks; **Qdrant** stores the vector index (payload: `document_id`, `document_name`, `page`, `content`, `chunk_index`) and a **full-text BM25 index on `content`** (Snowball stemmer `russian`, `scoring: true`) created automatically from the stored payload.
 - Ollama provides local BGE-M3 embeddings and a configurable Qwen model. Embeddings use the available accelerator by default (`EMBEDDING_NUM_GPU=-1`: Metal on macOS, CUDA on Windows/Linux if Ollama sees a GPU); set `0` to force CPU. Chat requests are sent with `think: false` (Qwen 3.5 thinking mode made answers many times slower) and `keep_alive: "15m"`.
 - Long operations run as background jobs (`POST /api/documents` and `POST /api/chat` return `{"job_id": ...}`, `GET /api/jobs/{id}` reports stage, progress, detail and result). The UI polls the job and shows detailed stages (extraction/OCR, chunking, embeddings, indexing; embedding → Qdrant search → rerank → generation for chat).
 - Greetings and politeness fillers ("Привет, расскажи мне…") are stripped from the question edges before embedding and reranking; a greeting-only message gets an instant greeting reply without calling the models.
@@ -13,7 +13,7 @@ A small, local-first assistant for searching corporate documents and answering q
 - **BGE Reranker v2 M3** (`python/reranker.py`, CPU) reorders the top candidates from Qdrant before they are sent to the LLM. Without a reranker URL the app falls back to vector order.
 - The app binds to `127.0.0.1` by default.
 
-Retrieval flow: cleaned question → BGE-M3 embedding (Ollama) → Qdrant top-10 by cosine similarity (minimum score 0.25) → BGE Reranker v2 M3 (512 tokens per pair) → top-5 (minimum rerank score 0.1) → Qwen via Ollama (`think: false`) with `[S1]…[S5]` sources.
+Retrieval flow (hybrid search, `HYBRID_SEARCH=1`): cleaned question → BGE-M3 embedding (Ollama) → one Qdrant query with two prefetches: dense top-20 by cosine similarity (minimum score 0.25) **and** lexical BM25 top-20 over the `content` full-text index → Reciprocal Rank Fusion (RRF) → top-12 candidates → BGE Reranker v2 M3 (512 tokens per pair) → top-5 (minimum rerank score 0.1) → Qwen via Ollama (`think: false`) with `[S1]…[S5]` sources. With `HYBRID_SEARCH=0` only the dense channel is used; if hybrid search fails, the app automatically falls back to dense-only.
 
 ## OCR modes
 
@@ -129,7 +129,11 @@ Ollama вызывается из контейнера по адресу `http://
 | `EMBEDDING_NUM_GPU` | `-1` | `-1` — разрешить Ollama использовать GPU/Metal для эмбеддингов; `0` — только CPU |
 | `OCR_MODE` | `auto` | `auto` / `granite` / `standard` — см. раздел «OCR modes» |
 | `QDRANT_COLLECTION` | `chunks` | имя коллекции Qdrant |
-| `RETRIEVE_TOP_K` | `10` | сколько кандидатов забирать из Qdrant до реранжирования |
+| `HYBRID_SEARCH` | `1` | `1` — гибридный поиск (dense + BM25, слияние RRF); `0` — только векторный поиск |
+| `RETRIEVE_TOP_K` | `20` | сколько кандидатов забирать из каждого канала (dense и BM25) до слияния |
+| `RERANK_CANDIDATES` | `12` | сколько кандидатов после RRF уходит в реранкер |
+| `BM25_K` | `1.2` | насыщение частоты термина в BM25 |
+| `BM25_B` | `0.75` | нормировка по длине фрагмента в BM25 (0–1) |
 | `RERANK_TOP_K` | `5` | сколько фрагментов уходит в LLM после реранжирования |
 | `RERANK_MIN_SCORE` | `0.1` | минимальная вероятность реранкера (0–1), ниже — фрагмент отбрасывается |
 | `RERANK_MAX_LENGTH` | `512` | максимум токенов на пару «вопрос + фрагмент» в реранкере (меньше — быстрее на CPU) |
